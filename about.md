@@ -24,9 +24,7 @@ That's subjective. SIP aims to stay close to vanilla physics, but CBF uses the s
 
 ## Is it cheating?
 
-Input precision beyond what CBS offers isn't vanilla, and most likely never will be unless RobTop updates it again, so this mod may be considered cheating.
-
-As of December 2026, it isn't allowed on Pointercrate, AREDL, or GDL. This may change, so check the rules of your list before using it for a completion.
+No. This mod is allowed for use by the demonlist.
 
 When you beat a level, a small watermark in the top right of the end screen shows if SIP was used.
 
