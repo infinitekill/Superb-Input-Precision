@@ -25,6 +25,24 @@ class $modify(SIPlayerObject, PlayerObject) {
 		// m_subtickInputPos is where the player should've been at the moment of that input
 		// both of these are the tick start position if there hasn't been an input this tick
 		CCPoint m_subtickInputPos;
+
+		// [slope state] last successful predicted contact, consumed by the next predicted slope tick.
+		bool m_predSlopeValid = false;
+		int m_predSlopeID = 0;
+		float m_predSlopeAngle = 0.0f;
+		bool m_predSlopeFloorTop = false;
+		bool m_predSlopeUphill = false;
+		bool m_predSlopeWasOn = false;
+		bool m_predSlopeOn = false;
+		double m_predSlopeVelocity = 0.0;
+		double m_predLastSlopeYVelocity = 0.0;
+		double m_predGroundYVelocity = 0.0;
+		CCPoint m_predSlopeTickDelta;
+		float m_predLastSlopeYPos = 0.0f;
+		bool m_predSlopeWasMax = false;
+		bool m_predSlopeWasMin = false;
+		// [slope rotation] predicted target angle set by the last successful slope contact.
+		float m_predSlopeRotation = 0.0f;
 	};
 
 	static void onModify(auto& self) {

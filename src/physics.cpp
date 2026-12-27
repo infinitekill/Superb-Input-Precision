@@ -34,11 +34,10 @@ namespace subtickinputs::physics {
 		}
 
 		// legacy version, this was the "playerIsFalling" of pre-2.2
-		if (player->m_isUpsideDown) return yVel > player->m_gravity + player->m_gravity;
-
-		float gravity = static_cast<float>(player->m_gravity);
-		float signedGravity = player->m_unkA99 ? -gravity : gravity;
-		return yVel < signedGravity + signedGravity;
+		// [2.2091 formula fix] dual mode negates the threshold before the upside-down check
+		double gravity = player->m_unkA99 ? -player->m_gravity : player->m_gravity;
+		double threshold = gravity + gravity;
+		return player->m_isUpsideDown ? yVel > threshold : yVel < threshold;
 	}
 
 	// PlayerObject::redirectPlayerForce
