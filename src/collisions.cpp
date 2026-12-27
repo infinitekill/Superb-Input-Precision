@@ -13,6 +13,25 @@
 using namespace subtickinputs;
 
 namespace subtickinputs::collisions {
+	// These two GameObject methods are not exported by the iOS build. The iOS
+	// predictor takes the conservative path (no extended slope prediction), so
+	// these stubs are only there to keep the shared source linkable.
+	static float portableGetSlopeAngle(GameObject* object) {
+#ifdef GEODE_IS_IOS
+		(void)object;
+		return 0.0f;
+#else
+		return object->getSlopeAngle();
+#endif
+	}
+	static bool portableSlopeFloorTop(GameObject* object) {
+#ifdef GEODE_IS_IOS
+		(void)object;
+		return false;
+#else
+		return object->slopeFloorTop();
+#endif
+	}
 	static bool g_diagnosticInputIsPress = true;
 	// A mismatch is logged from checkCollisions, after processInputs may already have handled
 	// more events. Keep the event kind that produced each player's last prediction separately.
@@ -224,11 +243,15 @@ namespace subtickinputs::collisions {
 	}
 
 	static bool isPredictableSurfaceSlope(PlayerObject* player, GameObject* slope) {
+#ifdef GEODE_IS_IOS
+		// GameObject slope helpers are not exported on iOS; use best-effort baseline.
+		return false;
+#endif
 		if (!slope || slope->getType() != GameObjectType::Slope) return false;
 		if (!player->isInBasicMode() && !player->isFlying() && !player->m_isBall &&
 			!player->m_isSpider) return false;
 		if (slope->getGroupDisabled() || slope->m_slopeIsHazard) return false;
-		if (player->m_isUpsideDown != slope->slopeFloorTop()) return false;
+		if (player->m_isUpsideDown != portableSlopeFloorTop(slope)) return false;
 		return true;
 	}
 
@@ -266,10 +289,10 @@ namespace subtickinputs::collisions {
 		CCRect playerRect = getPlayerRect(player, proposedPos);
 
 		float playerRadius = playerRect.size.height * 0.5f;
-		float slopeAngle = slope->getSlopeAngle();
+		float slopeAngle = portableGetSlopeAngle(slope);
 		float playerSlopeOffset = (playerRect.size.height / std::cos(slopeAngle)) * 0.5f;
 		float slopeY = static_cast<float>(slope->slopeYPos(proposedPos.x - tickDelta.x)) + tickDelta.y;
-		bool isFloorTop = slope->slopeFloorTop();
+		bool isFloorTop = portableSlopeFloorTop(slope);
 
 		if (!isFloorTop) {
 			float maxY = (playerRadius + slopeRect.getMaxY()) - slopeTolerance;
@@ -339,7 +362,7 @@ namespace subtickinputs::collisions {
 			bool slopeWasMin = false;
 			bool slopeIntersection = player->m_wasOnSlope &&
 				player->m_collidingWithSlopeId != slope->m_uniqueID &&
-				player->m_isCurrentSlopeTop != slope->slopeFloorTop();
+				player->m_isCurrentSlopeTop != portableSlopeFloorTop(slope);
 			// m_isLastSlopeTop is bound as m_isCurrentSlopeTop in 2.2091; m_playerScale
 			// is not a binding field, so use the player's actual node scale.
 			float slopeTolerance = slopeIntersection ? 20.0f * player->getScale() : 0.0f;
@@ -393,7 +416,7 @@ namespace subtickinputs::collisions {
 			bool touchingNormally = player->m_isUpsideDown ? proposedPos.y > *surfaceY :
 				proposedPos.y < *surfaceY;
 			if (!touchingNormally || slidingDown && player->m_isDart && isHoldingJump(player) &&
-				slope->slopeFloorTop() == player->m_isUpsideDown) {
+				portableSlopeFloorTop(slope) == player->m_isUpsideDown) {
 				outContact = false;
 				outSlope = nullptr;
 				outHasSlopeVelocity = false;
@@ -407,16 +430,16 @@ namespace subtickinputs::collisions {
 			bool saved = fields->m_predSlopeValid && fields->m_predSlopeOn && player->m_wasOnSlope &&
 				fields->m_predSlopeWasOn == player->m_wasOnSlope &&
 				slope->m_uniqueID == fields->m_predSlopeID &&
-				slope->slopeFloorTop() == fields->m_predSlopeFloorTop &&
+				portableSlopeFloorTop(slope) == fields->m_predSlopeFloorTop &&
 				slope->m_slopeUphill == fields->m_predSlopeUphill &&
-				slope->getSlopeAngle() == fields->m_predSlopeAngle &&
+				portableGetSlopeAngle(slope) == fields->m_predSlopeAngle &&
 				std::abs(slopeObservedDelta.x - fields->m_predSlopeTickDelta.x) < 0.001f &&
 				std::abs(slopeObservedDelta.y - fields->m_predSlopeTickDelta.y) < 0.001f &&
 				std::abs(player->m_groundYVelocity - fields->m_predGroundYVelocity) < 0.001;
 			// the two early returns in collidedWithSlopeInternal that rely on state from the
 			// previous predicted tick. Returning without contact leaves position/state untouched.
 			if (saved && fields->m_predSlopeVelocity * player->flipMod() > 0.0) {
-				if (slidingDown && fields->m_predSlopeFloorTop == slope->slopeFloorTop() &&
+				if (slidingDown && fields->m_predSlopeFloorTop == portableSlopeFloorTop(slope) &&
 					fields->m_predSlopeFloorTop == player->m_isUpsideDown) {
 					outContact = false;
 					outSlope = nullptr;
@@ -431,20 +454,20 @@ namespace subtickinputs::collisions {
 			// Dart holding jump while sliding away from the slope: vanilla returns before
 			// changing the slope position or state.
 			if (slidingDown && player->m_isDart && isHoldingJump(player) &&
-				slope->slopeFloorTop() == player->m_isUpsideDown) {
+				portableSlopeFloorTop(slope) == player->m_isUpsideDown) {
 				outContact = false;
 				outSlope = nullptr;
 				return std::optional<float>(proposedPos.y);
 			}
 			outPushUp = outFlying && isHoldingJump(player) && !slidingDown;
 			outDontHitGround = outPushUp;
-			double magnitude = std::min(1.1, 0.8 / slope->getSlopeAngle()) * newSlopeYVelocity * 1.4;
+			double magnitude = std::min(1.1, 0.8 / portableGetSlopeAngle(slope)) * newSlopeYVelocity * 1.4;
 			if (slidingDown && !backwardsRamp) magnitude *= -1.0;
 			outSlopeVelocity = magnitude * player->flipMod() * ((outFlying || player->m_isBall) ? 0.75 : 1.0);
 			outHasSlopeVelocity = true;
 			outHasRotation = true;
 			outRotationTarget = predictSlopeRotationTarget(player, slidingDown, backwardsRamp,
-				player->m_isGoingLeft, slope->getSlopeAngle());
+				player->m_isGoingLeft, portableGetSlopeAngle(slope));
 			// m_groundYVelocity is the slope's predicted positive Y motion per physics second.
 			float dt = physicsDt / 60.0f;
 			if (dt > 0.0f && !player->m_isUpsideDown && delta->y > 0.0f) {
@@ -556,14 +579,14 @@ namespace subtickinputs::collisions {
 					slope->getObjectRect().size.width /
 					(player->m_playerSpeed * player->m_speedMultiplier);
 				outLastSlopeYVelocity = newSlopeYVelocity;
-				double magnitude = std::min(1.1, 0.8 / slope->getSlopeAngle()) * newSlopeYVelocity * 1.4;
+				double magnitude = std::min(1.1, 0.8 / portableGetSlopeAngle(slope)) * newSlopeYVelocity * 1.4;
 				if (slidingDown && !backwardsRamp) magnitude *= -1.0;
 				outSlopeVelocity = magnitude * player->flipMod() *
 					((flying || player->m_isBall) ? 0.75 : 1.0);
 				outHasSlopeVelocity = true;
 				outHasRotation = true;
 				outRotationTarget = predictSlopeRotationTarget(player, slidingDown, backwardsRamp,
-					player->m_isGoingLeft, slope->getSlopeAngle());
+					player->m_isGoingLeft, portableGetSlopeAngle(slope));
 				continue;
 			}
 
@@ -578,7 +601,7 @@ namespace subtickinputs::collisions {
 
 			bool slopeIntersection = player->m_wasOnSlope &&
 				player->m_collidingWithSlopeId != slope->m_uniqueID &&
-				player->m_isCurrentSlopeTop != slope->slopeFloorTop();
+				player->m_isCurrentSlopeTop != portableSlopeFloorTop(slope);
 			float slopeTolerance = slopeIntersection ? 20.0f * player->getScale() : 0.0f;
 			auto surfaceY = getStaticSlopeY(player, slope, proposedPos, *delta, nullptr, nullptr, slopeTolerance);
 			if (!surfaceY) return std::nullopt;
@@ -610,7 +633,7 @@ namespace subtickinputs::collisions {
 			if (!collide) continue;
 			// same early return as the already-on-slope case for Dart holding jump downhill.
 			if (slidingDown && player->m_isDart && isHoldingJump(player) &&
-				slope->slopeFloorTop() == player->m_isUpsideDown) {
+				portableSlopeFloorTop(slope) == player->m_isUpsideDown) {
 				continue;
 			}
 
@@ -629,13 +652,13 @@ namespace subtickinputs::collisions {
 			bool pushUp = outFlying && isHoldingJump(player) && !slidingDown;
 			outPushUp = pushUp;
 			outDontHitGround = pushUp;
-			double magnitude = std::min(1.1, 0.8 / slope->getSlopeAngle()) * newSlopeYVelocity * 1.4;
+			double magnitude = std::min(1.1, 0.8 / portableGetSlopeAngle(slope)) * newSlopeYVelocity * 1.4;
 			if (slidingDown && !backwardsRamp) magnitude *= -1.0;
 			outSlopeVelocity = magnitude * player->flipMod() * ((outFlying || player->m_isBall) ? 0.75 : 1.0);
 			outHasSlopeVelocity = true;
 			outHasRotation = true;
 			outRotationTarget = predictSlopeRotationTarget(player, slidingDown, backwardsRamp,
-				player->m_isGoingLeft, slope->getSlopeAngle());
+				player->m_isGoingLeft, portableGetSlopeAngle(slope));
 			float dt = tickDt;
 			if (dt > 0.0f && !player->m_isUpsideDown && delta->y > 0.0f) {
 				outGroundYVelocity = delta->y / dt;
@@ -1042,8 +1065,8 @@ namespace subtickinputs::collisions {
 			if (collidedY->hasSlopeVelocity) prediction.slopeVelocity = collidedY->slopeVelocity;
 			if (collidedY->slopeObject) {
 				prediction.slopeID = collidedY->slopeObject->m_uniqueID;
-				prediction.slopeAngle = collidedY->slopeObject->getSlopeAngle();
-				prediction.slopeFloorTop = collidedY->slopeObject->slopeFloorTop();
+				prediction.slopeAngle = portableGetSlopeAngle(collidedY->slopeObject);
+				prediction.slopeFloorTop = portableSlopeFloorTop(collidedY->slopeObject);
 				prediction.slopeUphill = collidedY->slopeObject->m_slopeUphill;
 				prediction.slopeWasOn = collidedY->slopeWasOn;
 				prediction.slopeOn = true;
