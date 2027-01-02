@@ -1,6 +1,6 @@
 # Superb Input Precision
 
-An unofficial fork of [chizz's Superb Input Precision](https://github.com/ch-zzzy/Superb-Input-Precision), maintained by [InfiniteKill](https://github.com/infinitekill). It adds expanded classic and Platformer collision prediction. It is not published on the Geode index and updates independently of the official mod.
+A fork of [chizz's Superb Input Precision](https://github.com/ch-zzzy/Superb-Input-Precision), maintained by [InfiniteKill](https://github.com/infinitekill). It adds expanded classic and Platformer collision prediction.
 
 ## What does it do?
 

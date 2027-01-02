@@ -52,27 +52,6 @@ jobs:
         with:
           upload: true
 
-      - name: Update nightly
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        env:
-          OUT: ${{ steps.merge.outputs.build-output }}
-        run: |
-          NOTES="Latest build from commit $GITHUB_SHA. May be broken. When the full version comes out, reinstall the mod to switch to it."
-
-          if ! gh release view nightly > /dev/null 2>&1; then
-            gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Nightly" --notes "$NOTES"
-          fi
-
-          trap 'gh release edit nightly --draft=false' EXIT
-          gh release edit nightly --draft
-          gh release upload nightly "$OUT"/*.geode --clobber
-
-          if ! gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true; then
-            echo "::warning::couldn't move the nightly tag, fix it with: git push -f origin master:refs/tags/nightly"
-          fi
-
-          gh release edit nightly --draft=false --notes "$NOTES"
-
       - name: Draft release
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
         env:
