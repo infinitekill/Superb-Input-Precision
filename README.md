@@ -6,12 +6,6 @@ A fork of [chizz's Superb Input Precision](https://github.com/ch-zzzy/Superb-Inp
 
 Superb Input Precision lets your inputs register at a higher precision than vanilla's discrete ticks, while staying as close to vanilla physics as possible. Vanilla normally processes queued inputs for the tick all at once. This mod tracks where in the tick they should be, so your clicks land when you actually want them to.
 
-## Compatibility before testing
-
-SIP replaces input processing and is intentionally incompatible with CBF/CBF-lite. The CBF plugin must be disabled or uninstalled in Geode before launching the game—turning on CBF's own "Soft Toggle" is not enough, because Geode still sees the incompatible plugin as loaded and disables SIP.
-
-After restarting, check that SIP is actually enabled in Geode's mod list. With Debug Mode on, the log should contain `[Superb Input Precision]` lines; no SIP debug output means its hooks are not running.
-
 ## Why did I make this mod?
 
 Click Between Steps and Click Between Frames both use a method called **tick splitting** to achieve subtick inputs. When an input lands between two ticks, the tick gets split into two or more smaller subticks that run independently.
