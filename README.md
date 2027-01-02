@@ -1,8 +1,16 @@
 # Superb Input Precision
 
+An unofficial fork of [chizz's Superb Input Precision](https://github.com/ch-zzzy/Superb-Input-Precision), maintained by [InfiniteKill](https://github.com/infinitekill). It adds expanded classic and Platformer collision prediction. It is not published on the Geode index and updates independently of the official mod.
+
 ## What does it do?
 
 Superb Input Precision lets your inputs register at a higher precision than vanilla's discrete ticks, while staying as close to vanilla physics as possible. Vanilla normally processes queued inputs for the tick all at once. This mod tracks where in the tick they should be, so your clicks land when you actually want them to.
+
+## Compatibility before testing
+
+SIP replaces input processing and is intentionally incompatible with CBF/CBF-lite. The CBF plugin must be disabled or uninstalled in Geode before launching the game—turning on CBF's own "Soft Toggle" is not enough, because Geode still sees the incompatible plugin as loaded and disables SIP.
+
+After restarting, check that SIP is actually enabled in Geode's mod list. With Debug Mode on, the log should contain `[Superb Input Precision]` lines; no SIP debug output means its hooks are not running.
 
 ## Why did I make this mod?
 
@@ -73,11 +81,15 @@ Inputs fire at the most recent input sample (rate is customizable in mod setting
 
 The result is subtick input precision that aims to stay as faithful to vanilla physics as possible.
 
-## Future plans
+## Predictive collision and effect coverage
 
-- Platformer keys support
-- Botting support
-- 2.1 mode (someday, maybe, i hope)
+Putting an input partway through a tick means the player may hit—or miss—slopes, blocks, moving platforms, portals, rings, or hazards during that tick. SIP predicts those outcomes so it can apply the correction without running extra physics ticks.
+
+The predictor covers both classic and Platformer play, including Cube, Robot, Ball, Ship, UFO, Wave, Swing, Spider, and Sideways movement. It models slopes and wrong-side contacts, moving platforms/blocks, F-block gravity flips, hazards and breakables, jump pads and rings, Dash/GravityDash rings, gravity/mode/size portals, teleport portals/orbs, SpiderOrb/SpiderPad, and left-boundary/out-of-bounds outcomes. Platformer also predicts its X acceleration/deceleration, walls, moving ground, and mode-dependent movement.
+
+Prediction is best-effort: if a case cannot be predicted completely, SIP keeps the real input timestamp and applies an uncollided best-effort correction instead of moving the input back to tick-start timing. It never adds extra physics ticks.
+
+Known limits include custom-ring trigger/action graphs, exact keyframe-command interpolation, full oriented geometry for rotating blocks/slopes, and some complex chained transform commands. Moving-platform and slope prediction is most complete on Windows.
 
 ## Credits
 
@@ -87,5 +99,5 @@ The result is subtick input precision that aims to stay as faithful to vanilla p
 
 ## Bugs/Questions
 
-I'm not an expert modder or coder, so don't be surprised if you find any bugs. Please leave a [bug report](https://github.com/ch-zzzy/Superb-Input-Precision/issues/new?template=bug-report.yml) if you have any issues.\
-For questions, [ask here](https://github.com/ch-zzzy/Superb-Input-Precision/discussions/new?category=q-a) instead.
+I'm not an expert modder or coder, so don't be surprised if you find any bugs. Please leave a [bug report](https://github.com/infinitekill/Superb-Input-Precision/issues/new?template=bug-report.yml) if you have any issues.\
+For questions, [ask here](https://github.com/infinitekill/Superb-Input-Precision/discussions/new?category=q-a) instead.

@@ -151,10 +151,14 @@ void SIPlayerObject::updateWithAdjustments(float dt) {
 
 		// start of modification
 		double& yDispAdjustment = m_fields->m_yDispAdjustment;
+		// Moving blocks may already have carried the player before a later input in
+		// this tick. Add that movement to the predicted position correction.
+		yDispAdjustment += getTouchedBlockAdjustment(dt);
 		double adjustedYOffset = yOffset + yDispAdjustment;
 
 		bool adjustmentChangesPos = static_cast<float>(adjustedYOffset) != static_cast<float>(yOffset);
 		if (adjustmentChangesPos) {
+			m_fields->m_debugCorrectionActive = true;
 			if (config::debugModeEnabled) {
 				log::debug("vanilla ypos displacement (double): {}", yOffset);
 				log::debug("true vanilla ypos displacement (float): {}", static_cast<float>(yOffset));
@@ -175,6 +179,22 @@ void SIPlayerObject::updateWithAdjustments(float dt) {
 		}
 
 		xOffset = xOffset + m_reverseSyncStep;
+
+		// [platformer X correction] same role as yDispAdjustment above, but for the
+		// platformer horizontal axis. Only platformer predictions populate this field.
+		if (m_isPlatformer) {
+			double& xDispAdjustment = m_fields->m_xDispAdjustment;
+			double adjustedXOffset = xOffset + xDispAdjustment;
+			if (static_cast<float>(adjustedXOffset) != static_cast<float>(xOffset)) {
+				m_fields->m_debugCorrectionActive = true;
+				if (config::debugModeEnabled) {
+					log::debug("m_xDispAdjustment: {}", xDispAdjustment);
+					log::debug("total xpos displacement: {}", static_cast<float>(adjustedXOffset));
+				}
+				xOffset = adjustedXOffset;
+			}
+			xDispAdjustment = 0.0;
+		}
 
 		double finalYOffset = yOffset;
 		if (m_isSideways) {

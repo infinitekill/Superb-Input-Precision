@@ -27,55 +27,8 @@ namespace {
 	// [moving-platform prediction] ask the game's own GroupCommandObject2::step on a copy.
 	// this covers the current command's easing type, speed, and direction without reimplementing it.
 	static std::optional<CCPoint> getPredictedMovingGroundDelta(
-		GJEffectManager* manager, GameObject* ground, float physicsDt) {
-		if (!manager || !ground || !ground->m_groups) return std::nullopt;
-
-		double totalX = 0.0;
-		double totalY = 0.0;
-		bool found = false;
-
-		for (const auto& command : manager->m_groupCommandVector) {
-			if (command.m_finished || command.m_disabled) continue;
-
-			bool targetsGround = false;
-			for (int i = 0; i < ground->m_groupCount; ++i) {
-				if ((*ground->m_groups)[i] == command.m_targetGroupID) {
-					targetsGround = true;
-					break;
-				}
-			}
-			if (!targetsGround) continue;
-
-			// only the normal move command layout is currently predicted
-			if (command.m_commandType != 0) return std::nullopt;
-
-			// lock-to-camera/player commands modify the delta after step(); leave those on fallback
-			if (command.m_lockToPlayerX || command.m_lockToPlayerY || command.m_lockToCameraX ||
-				command.m_lockToCameraY) {
-				return std::nullopt;
-			}
-
-			static_assert(sizeof(GroupCommandObject2) == 0x208);
-			alignas(8) std::array<std::byte, sizeof(GroupCommandObject2)> copy;
-			std::memcpy(copy.data(), &command, sizeof(copy));
-
-			using StepFunction = void(__fastcall*)(void*, float);
-			auto* step = reinterpret_cast<StepFunction>(
-				reinterpret_cast<std::byte*>(geode::base::get()) + 0x361db0);
-			step(copy.data(), physicsDt / 60.0f);
-
-			double deltaX;
-			double deltaY;
-			std::memcpy(&deltaX, copy.data() + 0x40, sizeof(deltaX));
-			std::memcpy(&deltaY, copy.data() + 0x48, sizeof(deltaY));
-
-			totalX += deltaX;
-			totalY += deltaY;
-			found = true;
-		}
-
-		if (!found) return std::nullopt;
-		return CCPoint(static_cast<float>(totalX), static_cast<float>(totalY));
+		GJEffectManager* manager, GJBaseGameLayer* layer, GameObject* ground, float physicsDt) {
+		return collisions::getPredictedObjectDelta(manager, layer, ground, physicsDt);
 	}
 	#endif
 
@@ -302,6 +255,8 @@ class $modify(PlayLayer) {
 			auto& playerFields = static_cast<SIPlayerObject*>(player)->m_fields;
 			playerFields->m_yVelAdjustment = 0.0;
 			playerFields->m_yDispAdjustment = 0.0;
+			playerFields->m_xVelAdjustment = 0.0;
+			playerFields->m_xDispAdjustment = 0.0;
 			playerFields->m_predSlopeValid = false;
 		}
 	}
@@ -331,12 +286,18 @@ namespace {
 
 		double m_accurateVel = 0.0;	  // y velocity at m_lastRatio, as if inputs happened mid-tick
 		double m_accurateYDisp = 0.0; // y displacement up to m_lastRatio, same idea, includes collisions
+		// [platformer X correction] platformer movement is primarily horizontal.
+		double m_accurateXVel = 0.0;
+		physics::PlatformerXState m_platformerX;
+		double m_accurateXDisp = 0.0;
+		double m_preXDisp = 0.0;
+		double m_liveXBeforeInput = 0.0;
+		bool m_isPlatformer = false;
 		double m_lastRatio = 0.0;
-		// [Robot moving-platform fix] true when a collision during this tick couldn't be predicted safely
-		bool m_collisionPredictionFailed = false;
+		// true when collision prediction was incomplete this tick (timing stays best-effort subtick)
+		bool m_predictionIncomplete = false;
 		std::optional<CCPoint> m_predictedMovingGroundDelta;
-		bool m_checkedMovingGround = false;
-		bool m_usedMovingGroundCarry = false;
+		bool m_ridingPredictedMovingGround = false;
 		bool m_predictedSlopeOnGround = false;
 		bool m_predictedSlopeIsOnGround = false;
 		bool m_predictedSlopeGroundedSinceLastFlip = false;
@@ -344,6 +305,35 @@ namespace {
 		bool m_predictedSlopePushUp = false;
 		bool m_predictedSlopeHitGround = false;
 		bool m_predictedSlopeFlying = false;
+		bool m_predictedSlopeWouldDestroy = false;
+		bool m_predictedSlopeWouldDamage = false;
+		bool m_predictedSlopeDamageIgnored = false;
+		bool m_predictedGravityFlipped = false;
+		bool m_predictedDidHitHead = false;
+		bool m_predictedIsJumping = false;
+		bool m_predictedOnGround = true;
+		bool m_predictedCanJumpCleared = false;
+		bool m_predictedJumpFlagsCleared = false;
+		bool m_predictedHazardContact = false;
+		bool m_predictedHazardWouldDestroy = false;
+		bool m_predictedHazardWouldDamage = false;
+		bool m_predictedHazardDamageIgnored = false;
+		bool m_predictedActivatedEffectIgnored = false;
+		bool m_predictedUnsupportedEffect = false;
+		bool m_predictedDashActive = false;
+		double m_predictedDashX = 0.0;
+		double m_predictedDashY = 0.0;
+		double m_predictedDashAngle = 0.0;
+		double m_predictedDashStartTime = 0.0;
+		int m_predictedDashRingID = 0;
+		bool m_predictedTeleportActive = false;
+		double m_predictedTeleportX = 0.0;
+		double m_predictedTeleportY = 0.0;
+		int m_predictedTeleportObjectID = 0;
+		CCPoint m_tickStartPos;
+		std::optional<bool> m_upsideDownOverride;
+		std::optional<physics::PredictedMode> m_modeOverride;
+		std::optional<collisions::PredictedPlayerFlags> m_predictedFlags;
 		std::optional<double> m_predictedSlopeVelocity;
 		std::optional<collisions::CollisionPrediction> m_slopePrediction;
 
@@ -358,6 +348,10 @@ namespace {
 			  m_physicsDt(tickInfo.m_physicsDt),
 			  m_scaledDt(tickInfo.m_physicsDt * 0.9f) {
 			if (!m_player) return;
+			// Collision diagnostics run after PlayerObject::update, so reset the flag at
+			// the start of each tick rather than at the end of the player update.
+			m_playerFields->m_debugCorrectionActive = false;
+			m_tickStartPos = m_player->getPosition();
 
 			// apply the velocity correction carried over from last tick before anything reads it
 			// unless something else changed the velocity since the prediction was calculated
@@ -368,7 +362,10 @@ namespace {
 				double actualYVel = m_player->m_yVelocity;
 
 				bool matchesPrediction = std::abs(actualYVel - predictedYVel) < TOLERANCE;
-				if (matchesPrediction) m_player->m_yVelocity += yVelAdjustment;
+				if (matchesPrediction) {
+					m_player->m_yVelocity += yVelAdjustment;
+					m_playerFields->m_debugCorrectionActive = true;
+				}
 
 				if (config::debugModeEnabled) {
 					log::debug("{} m_yVelAdjustment: {}, predicted velocity: {}, actual velocity: {}",
@@ -376,6 +373,28 @@ namespace {
 				}
 
 				yVelAdjustment = 0.0;
+			}
+
+			m_isPlatformer = m_player->m_isPlatformer;
+			if (m_isPlatformer) {
+				double& xVelAdjustment = m_playerFields->m_xVelAdjustment;
+				if (xVelAdjustment != 0.0) {
+					constexpr double TOLERANCE = 1e-6;
+					double predictedXVel = m_playerFields->m_predictedXVel;
+					double actualXVel = m_player->m_platformerXVelocity;
+					bool matchesPrediction = std::abs(actualXVel - predictedXVel) < TOLERANCE;
+					if (matchesPrediction) {
+						m_player->m_platformerXVelocity += xVelAdjustment;
+						m_playerFields->m_debugCorrectionActive = true;
+					}
+					if (config::debugModeEnabled) {
+						log::debug("{} m_xVelAdjustment: {}, predicted velocity: {}, actual velocity: {}",
+							matchesPrediction ? "applied" : "dropped", xVelAdjustment, predictedXVel, actualXVel);
+					}
+					xVelAdjustment = 0.0;
+				}
+				m_accurateXVel = m_player->m_platformerXVelocity;
+				m_platformerX = physics::PlatformerXState::fromPlayer(m_player);
 			}
 
 			m_accurateVel = m_player->m_yVelocity;
@@ -391,10 +410,14 @@ namespace {
 				CCPoint realPos = ground->getRealPosition();
 				const CCPoint& lastPos = ground->getLastPosition();
 
-				if ((realPos.x != lastPos.x || realPos.y != lastPos.y) && ground->m_groups) {
+				// Do not require the platform to have moved on the previous tick.
+				// A resting platform can start moving this tick, and SIP must carry
+				// that upcoming delta too; the command itself tells us what is due.
+				if (ground->m_groups) {
 					#ifdef GEODE_IS_WINDOWS
 					m_predictedMovingGroundDelta = getPredictedMovingGroundDelta(
-						m_player->m_gameLayer->m_effectManager, ground, m_physicsDt);
+						m_player->m_gameLayer->m_effectManager, m_player->m_gameLayer, ground, m_physicsDt);
+					if (m_predictedMovingGroundDelta) m_ridingPredictedMovingGround = true;
 					#endif
 				}
 			}
@@ -408,7 +431,7 @@ namespace {
 				CCPoint realPos = ground->getRealPosition();
 				const CCPoint& lastPos = ground->getLastPosition();
 
-				if (realPos.x != lastPos.x || realPos.y != lastPos.y) {
+				if (realPos.x != lastPos.x || realPos.y != lastPos.y || m_predictedMovingGroundDelta) {
 					int playerNumber = m_player->isPlayer1() ? 1 : 2;
 					log::debug(
 						"moving ground before input p{}: t={}, physicsDt={}, playerPos=({}, {}), yVel={}, "
@@ -458,52 +481,251 @@ namespace {
 
 		void advanceToInput(double ratio, bool isJumpPress) {
 			m_preVel = m_player->m_yVelocity;
-			m_preDisp = physics::getYDisplacement(m_player, m_scaledDt, m_physicsDt);
+			m_preDisp = physics::getYDisplacement(m_player, m_scaledDt, m_physicsDt, m_upsideDownOverride,
+				m_modeOverride ? &*m_modeOverride : nullptr);
 			m_prePos = physics::getMovementAxisPos(m_player);
+			if (m_isPlatformer) {
+				auto preview = m_platformerX;
+				m_preXDisp = physics::advancePlatformerXVelocity(m_player, preview, m_scaledDt,
+					m_modeOverride ? &*m_modeOverride : nullptr) * m_physicsDt;
+				m_liveXBeforeInput = m_player->m_platformerXVelocity;
+			}
+			if (m_predictedDashActive) {
+				// PlayerObject::update ignores normal Y integration while dashing.
+				m_preVel = 0.0;
+				m_preDisp = m_isPlatformer ? m_predictedDashY * m_scaledDt :
+					m_predictedDashY * physics::getXDisplacement(m_player, m_physicsDt);
+				if (m_isPlatformer) {
+					m_preXDisp = m_predictedDashX * m_scaledDt;
+					m_liveXBeforeInput = m_predictedDashX;
+				}
+			}
 
 			double segment = ratio - m_lastRatio;
 			float segmentDt = static_cast<float>(m_scaledDt * segment);
 			float elapsedPhysicsDt = static_cast<float>(m_physicsDt * ratio);
 
-			bool firstInput = !m_checkedMovingGround;
-			if (firstInput) {
-				m_checkedMovingGround = true;
-
-				if (m_predictedMovingGroundDelta) {
-					if (isJumpPress) {
-						// [moving-platform prediction] the player rides the platform until the
-						// input, then the real jump physics handles the remainder of the tick.
-						m_accurateYDisp = segment * m_predictedMovingGroundDelta->y;
-						m_usedMovingGroundCarry = true;
-					} else {
-						// only a basic-mode jump press is covered by this moving-ground path
-						m_collisionPredictionFailed = true;
-					}
-				}
+			// Advance the predicted velocity to the input boundary before predicting
+			// collisions. The collision pass must see the velocity that exists at the
+			// input time, not the tick-start live velocity. Dashing is handled by the
+			// existing explicit dash path below and keeps its special integration.
+			std::optional<double> collisionYVelocity;
+			bool slopeSetVelocity = false;
+			if (!m_predictedDashActive) {
+				m_accurateVel = physics::advanceYVelocity(
+					m_player, m_accurateVel, segmentDt, true, m_upsideDownOverride,
+					m_modeOverride ? &*m_modeOverride : nullptr);
+				collisionYVelocity = m_accurateVel;
+				slopeSetVelocity = true;
 			}
 
-			bool groundCarryThisInput = firstInput && m_usedMovingGroundCarry;
-			bool slopeSetVelocity = false;
+			// Carry for every segment during which the player is still riding the
+			// predicted moving surface, not only before the first input. A no-op
+			// press/release must not turn the remainder of the tick ballistic while
+			// the real player remains supported. applyInputResult clears this only
+			// when the input actually leaves the ground.
+			bool groundCarryThisInput =
+				m_ridingPredictedMovingGround && m_predictedMovingGroundDelta.has_value();
+			if (groundCarryThisInput) {
+				m_accurateYDisp += segment * m_predictedMovingGroundDelta->y;
+			}
 			if (!groundCarryThisInput) {
 				m_accurateYDisp += segment * m_preDisp;
+				if (m_isPlatformer) {
+					double predictedXVel =
+						physics::advancePlatformerXVelocity(m_player, m_platformerX, segmentDt,
+							m_modeOverride ? &*m_modeOverride : nullptr);
+					m_accurateXDisp += predictedXVel * (m_physicsDt * segment);
+					m_accurateXVel = predictedXVel;
+				}
 
 				auto collision =
 					collisions::getCollidedYDisplacement(
-						m_player, m_accurateYDisp, segmentDt, elapsedPhysicsDt, m_physicsDt);
+						m_player, m_accurateYDisp, segmentDt, elapsedPhysicsDt, m_physicsDt,
+						m_isPlatformer ? std::optional<double>(m_accurateXDisp) : std::nullopt,
+						m_upsideDownOverride, m_predictedFlags ? &*m_predictedFlags : nullptr,
+						m_modeOverride ? &*m_modeOverride : nullptr, collisionYVelocity);
 				if (collision) {
+					if (collision->blockTouched) {
+						auto* pf = m_playerFields;
+						pf->m_touchedBlock = collision->blockTouched;
+						pf->m_touchedBlockRect = collision->blockTouched->getObjectRect();
+						pf->m_touchedBlockInputRatio = ratio;
+						pf->m_touchedBlockPushedYAtInput = collision->yDisplacement - m_accurateYDisp;
+						pf->m_touchedBlockIsOnHeadSide =
+							pf->m_touchedBlockPushedYAtInput * m_player->flipMod() < 0.0;
+					}
 					m_accurateYDisp = collision->yDisplacement;
-					if (collision->slopeContact) m_slopePrediction = *collision;
-					else m_slopePrediction.reset();
+					if (collision->postCollisionYVelocity) {
+						m_accurateVel = *collision->postCollisionYVelocity;
+						slopeSetVelocity = true;
+					}
+					if (m_isPlatformer) {
+						m_accurateXDisp = collision->xDisplacement;
+						if (collision->platformerXVelocityChanged && collision->platformerXVelocity) {
+							m_accurateXVel = *collision->platformerXVelocity;
+							m_platformerX.xVel = *collision->platformerXVelocity;
+						}
+					}
+					if (collision->slopeContact) {
+						m_slopePrediction = *collision;
+						if (m_isPlatformer) {
+							m_platformerX.hasPredictedSlope = true;
+							m_platformerX.predictedSlopeAngleRadians = collision->slopeAngle;
+						}
+					} else {
+						m_slopePrediction.reset();
+						if (m_isPlatformer) m_platformerX.hasPredictedSlope = false;
+					}
+					m_predictedHazardContact = collision->blockTouchedHazard;
+					m_predictedHazardWouldDestroy = collision->blockHazardWouldDestroy;
+					m_predictedHazardWouldDamage = collision->blockHazardWouldDamage;
+					m_predictedHazardDamageIgnored = collision->blockHazardDamageIgnored;
+					m_predictedActivatedEffectIgnored = collision->blockActivatedEffectIgnored;
+					m_predictedUnsupportedEffect = collision->blockUnsupportedEffect;
+					if (config::debugModeEnabled) {
+						if (collision->blockTouchedHazard) {
+							log::debug("predicted non-solid outcome p{}: hazard=true, object={}, wouldDestroy={}, wouldDamage={}, damageIgnored={}",
+								m_player->isPlayer1() ? 1 : 2, collision->blockHazardID,
+								collision->blockHazardWouldDestroy, collision->blockHazardWouldDamage,
+								collision->blockHazardDamageIgnored);
+						}
+						if (collision->outOfBoundsWouldDestroy) {
+							log::debug("predicted out-of-bounds death p{}: second consecutive out-of-bounds tick",
+								m_player->isPlayer1() ? 1 : 2);
+						}
+						if (collision->blockActivatedEffectIgnored) {
+							log::debug("predicted non-solid outcome p{}: alreadyActivatedIgnored=true",
+								m_player->isPlayer1() ? 1 : 2);
+						}
+						if (collision->blockUnsupportedEffect) {
+							log::debug("predicted non-solid outcome p{}: unsupportedEffect=true, object={}, type={}",
+								m_player->isPlayer1() ? 1 : 2, collision->blockUnsupportedEffectID,
+								collision->blockUnsupportedEffectType);
+						}
+					}
+					if (collision->effectVelocitySet) {
+						// [jump-pad prediction] bumpPlayer -> propellPlayer writes the new Y velocity
+						// during collision processing, so the remainder of this predicted tick uses it.
+						m_accurateVel = collision->effectYVelocity;
+						slopeSetVelocity = true;
+						m_predictedIsJumping = collision->effectJumpStarted;
+						m_predictedOnGround = collision->effectOnGround;
+						m_predictedCanJumpCleared = collision->effectCanJumpCleared;
+						collisions::PredictedPlayerFlags flags;
+						flags.isJumping = m_predictedIsJumping;
+						flags.onGround = m_predictedOnGround;
+						flags.holdingJump = m_player->buttonDown(PlayerButton::Jump);
+						flags.canJump = !m_predictedCanJumpCleared;
+						m_predictedFlags = flags;
+						m_predictedSlopeOnGround = false;
+						m_predictedSlopeIsOnGround = false;
+						m_predictedSlopeGroundedSinceLastFlip = false;
+						m_predictedDashActive = collision->effectDashActive;
+						m_predictedDashX = collision->effectDashX;
+						m_predictedDashY = collision->effectDashY;
+						m_predictedDashAngle = collision->effectDashAngle;
+						m_predictedDashStartTime = collision->effectDashStartTime;
+						m_predictedDashRingID = collision->effectDashRingID;
+						if (collision->effectModeChanged) m_modeOverride = collision->effectMode;
+						if (collision->effectGravityFlip) {
+							m_upsideDownOverride = collision->effectUpsideDown;
+							m_predictedGravityFlipped = true;
+						}
+						if (config::debugModeEnabled) {
+							log::debug("predicted jump pad p{}: object={}, yVelocity={}, jumped={}, onGround={}",
+								m_player->isPlayer1() ? 1 : 2, collision->effectObjectID,
+								collision->effectYVelocity, m_predictedIsJumping, m_predictedOnGround);
+							if (collision->effectGravityFlip) {
+								log::debug("predicted effect gravity flip p{}: object={}, upsideDown={}",
+									m_player->isPlayer1() ? 1 : 2, collision->effectObjectID,
+									collision->effectUpsideDown);
+							}
+							if (collision->effectDashActive) {
+								log::debug("predicted dash activation p{}: ring={}, dashX={}, dashY={}, angle={}, startTime={}",
+									m_player->isPlayer1() ? 1 : 2, collision->effectDashRingID,
+									collision->effectDashX, collision->effectDashY, collision->effectDashAngle,
+									collision->effectDashStartTime);
+							}
+						}
+					}
+					if (collision->effectTeleport) {
+						m_predictedTeleportActive = true;
+						m_predictedTeleportX = collision->effectTeleportX;
+						m_predictedTeleportY = collision->effectTeleportY;
+						m_predictedTeleportObjectID = collision->effectTeleportObjectID;
+						// teleportPlayer sets the player's position to the portal target before
+						// returning. Rebase the accurate displacement at the real tick start,
+						// then continue the remainder from the destination. The live player is
+						// untouched here; this is only the shadow correction trajectory.
+						if (m_player->m_isSideways) {
+							m_accurateYDisp = collision->effectTeleportX - m_tickStartPos.x;
+						} else {
+							m_accurateYDisp = collision->effectTeleportY - m_tickStartPos.y;
+						}
+						if (m_isPlatformer) {
+							m_accurateXDisp = collision->effectTeleportX - m_tickStartPos.x;
+						}
+						if (config::debugModeEnabled) {
+							log::debug("predicted teleport p{}: object={}, destination=({}, {})",
+								m_player->isPlayer1() ? 1 : 2, collision->effectTeleportObjectID,
+								collision->effectTeleportX, collision->effectTeleportY);
+						}
+					}
 					m_predictedSlopeSafeGraze = collision->slopeSafeGraze;
 					m_predictedSlopePushUp = collision->slopePushUp;
 					m_predictedSlopeHitGround = collision->slopeHitGround;
 					m_predictedSlopeFlying = collision->slopeFlying;
+					m_predictedSlopeWouldDestroy = collision->slopeWouldDestroy;
+					m_predictedSlopeWouldDamage = collision->slopeWouldDamage;
+					m_predictedSlopeDamageIgnored = collision->slopeDamageIgnored;
+					if (config::debugModeEnabled &&
+						(collision->slopeWouldDestroy || collision->slopeWouldDamage ||
+						 collision->slopeDamageIgnored)) {
+						log::debug("predicted slope outcome p{}: wouldDestroy={}, wouldDamage={}, damageIgnored={}",
+							m_player->isPlayer1() ? 1 : 2, collision->slopeWouldDestroy,
+							collision->slopeWouldDamage, collision->slopeDamageIgnored);
+					}
 					if (collision->slopeVelocity) m_predictedSlopeVelocity = collision->slopeVelocity;
 					if (collision->slopeYVelocity) {
 						m_accurateVel = *collision->slopeYVelocity;
 						m_predictedSlopeOnGround = collision->slopeOnGround;
 						m_predictedSlopeIsOnGround = collision->slopeIsOnGround;
 						m_predictedSlopeGroundedSinceLastFlip = collision->slopeGroundedSinceLastFlip;
+						slopeSetVelocity = true;
+					}
+					if (collision->predictedGravityFlipped) {
+						m_predictedGravityFlipped = true;
+						m_upsideDownOverride = collision->predictedUpsideDown;
+						m_predictedDidHitHead = collision->blockDidHitHead;
+						m_predictedIsJumping = collision->blockIsJumping;
+						m_predictedOnGround = collision->blockOnGround;
+						m_predictedCanJumpCleared = collision->blockCanJumpCleared;
+						m_predictedJumpFlagsCleared = collision->blockJumpFlagsCleared;
+						collisions::PredictedPlayerFlags flags;
+						flags.isJumping = m_predictedIsJumping;
+						flags.onGround = m_predictedOnGround;
+						flags.holdingJump = m_predictedJumpFlagsCleared ?
+							false : m_player->buttonDown(PlayerButton::Jump);
+						flags.canJump = !m_predictedCanJumpCleared;
+						m_predictedFlags = flags;
+						m_predictedSlopeOnGround = false;
+						m_predictedSlopeIsOnGround = false;
+						m_predictedSlopeGroundedSinceLastFlip = false;
+						if (config::debugModeEnabled) {
+							log::debug(
+								"predicted F-block gravity flip p{}: upsideDown={}, didHitHead={}, "
+								"isJumping={}, onGround={}, canJumpCleared={}, jumpFlagsCleared={}",
+								m_player->isPlayer1() ? 1 : 2, collision->predictedUpsideDown,
+								m_predictedDidHitHead, m_predictedIsJumping,
+								m_predictedOnGround, m_predictedCanJumpCleared,
+								m_predictedJumpFlagsCleared);
+						}
+					}
+					if (collision->blockFlipYVelocity) {
+						// [F-block prediction] didHitHead/hardFlipGravity changes the velocity
+						// used by the rest of this predicted tick.
+						m_accurateVel = *collision->blockFlipYVelocity;
 						slopeSetVelocity = true;
 					}
 					if (collision->groundBoostYVelocity) {
@@ -519,8 +741,8 @@ namespace {
 					}
 				}
 				else {
-					// [Robot moving-platform fix] don't use a guessed trajectory if a collision was unaccounted for
-					m_collisionPredictionFailed = true;
+					// mark the prediction incomplete for diagnostics; best-effort subtick timing still continues
+					m_predictionIncomplete = true;
 				}
 			}
 
@@ -528,14 +750,20 @@ namespace {
 
 			// Always keep the input at its real sub-tick time. If collision prediction was
 			// unavailable, the accumulator above is the best-effort uncollided trajectory.
-			float xOffset = static_cast<float>(physics::getXDisplacement(m_player, elapsedPhysicsDt));
+			float xOffset = m_isPlatformer
+				? static_cast<float>(m_accurateXDisp)
+				: static_cast<float>(physics::getXDisplacement(m_player, elapsedPhysicsDt));
 			float yOffset = static_cast<float>(m_accurateYDisp);
 			CCPoint displacement =
 				m_player->m_isSideways ? CCPoint(yOffset, xOffset) : CCPoint(xOffset, yOffset);
 			m_playerFields->m_subtickInputPos = m_playerFields->m_vanillaInputPos + displacement;
 
-			if (!slopeSetVelocity) {
-				m_accurateVel = physics::advanceYVelocity(m_player, m_accurateVel, segmentDt, true);
+			if (m_predictedDashActive) {
+				m_accurateVel = m_isPlatformer ? m_predictedDashY : 0.0;
+			} else if (!slopeSetVelocity) {
+				m_accurateVel =
+					physics::advanceYVelocity(m_player, m_accurateVel, segmentDt, true, m_upsideDownOverride,
+						m_modeOverride ? &*m_modeOverride : nullptr);
 			}
 			m_lastRatio = ratio;
 
@@ -546,21 +774,46 @@ namespace {
 			// vanilla explicitly does updateJump(0) but only for certain gamemodes
 			// the checks avoid double calling for those gamemodes
 			// apply the input at the sub-tick time even if collision prediction was degraded
-			if (!m_playerFields->m_updateJumpCalled) {
+			// An earlier predicted F-block hit can clear m_canJump before a later input in
+			// this same tick. Do not apply the input's early jump state in that case.
+			bool predictedCanJump = !m_predictedFlags || m_predictedFlags->canJump;
+			if (predictedCanJump && !m_playerFields->m_updateJumpCalled) {
 				m_player->updateJump(0.0f);
+			}
+			if (m_isPlatformer) {
+				// Direct platformer left/right handling may change m_platformerXVelocity
+				// immediately. If the live value changed, adopt the post-input velocity;
+				// otherwise keep a velocity produced by the predicted side collision.
+				double liveXVelNow = m_player->m_platformerXVelocity;
+				if (liveXVelNow != m_liveXBeforeInput) {
+					m_accurateXVel = liveXVelNow;
+					m_platformerX.xVel = liveXVelNow;
+				}
 			}
 
 			double postVel = m_player->m_yVelocity;
-			double postDisp = physics::getYDisplacement(m_player, m_scaledDt, m_physicsDt);
+			double postDisp = physics::getYDisplacement(m_player, m_scaledDt, m_physicsDt, m_upsideDownOverride,
+				m_modeOverride ? &*m_modeOverride : nullptr);
 
 			// a teleport overwrites the position, so the movement from before the input doesn't count
 			bool teleported = physics::getMovementAxisPos(m_player) != m_prePos;
 			if (teleported) {
 				m_accurateYDisp = 0.0;
 				m_playerFields->m_predSlopeValid = false;
+				m_ridingPredictedMovingGround = false;
+				m_playerFields->m_touchedBlock = nullptr;
+			}
+
+			// Once the input leaves the ground, the remainder is ballistic. If the
+			// player is still supported (e.g. a release/no-op on a moving platform),
+			// keep carrying for the remaining input segments and the tick remainder.
+			if (m_ridingPredictedMovingGround &&
+				!m_player->m_isOnGround && !m_player->m_touchingGround) {
+				m_ridingPredictedMovingGround = false;
 			}
 
 			m_accurateVel = static_cast<SIPlayerObject*>(m_player)->endTrackingYVel();
+			if (m_predictedDashActive) m_accurateVel = m_isPlatformer ? m_predictedDashY : 0.0;
 
 			if (config::debugModeEnabled) {
 				int playerNumber = m_player->isPlayer1() ? 1 : 2;
@@ -574,7 +827,7 @@ namespace {
 		}
 
 		void computeAdjustments() {
-			if (m_collisionPredictionFailed) {
+			if (m_predictionIncomplete) {
 				// Keep instant timing, but invalidate predicted slope history because the
 				// uncollided best-effort trajectory is not a reliable slope state source.
 				m_playerFields->m_predSlopeValid = false;
@@ -587,14 +840,54 @@ namespace {
 			}
 
 			double vanillaYDisp = physics::getYDisplacement(m_player, m_scaledDt, m_physicsDt);
-			m_accurateYDisp += (1.0 - m_lastRatio) * vanillaYDisp;
+			double remainingFraction = 1.0 - m_lastRatio;
+			double predictedRemainderYDisp = vanillaYDisp;
+			if (m_ridingPredictedMovingGround && m_predictedMovingGroundDelta) {
+				predictedRemainderYDisp = m_predictedMovingGroundDelta->y;
+			} else if (m_modeOverride && !m_predictedDashActive) {
+				auto* predictedMode = &*m_modeOverride;
+				predictedRemainderYDisp = physics::advanceYVelocity(m_player, m_accurateVel, m_scaledDt, true,
+					m_upsideDownOverride, predictedMode) * m_scaledDt;
+			} else if (m_predictedDashActive) {
+				predictedRemainderYDisp = m_isPlatformer ?
+					m_predictedDashY * m_scaledDt : m_predictedDashY * physics::getXDisplacement(m_player, m_physicsDt);
+			}
+			m_accurateYDisp += remainingFraction * predictedRemainderYDisp;
 			m_playerFields->m_yDispAdjustment = m_accurateYDisp - vanillaYDisp;
 
 			double vanillaYVel = physics::advanceYVelocity(m_player, m_player->m_yVelocity, m_scaledDt, false);
-			m_accurateVel = physics::advanceYVelocity(m_player, m_accurateVel, m_scaledDt * (1.0 - m_lastRatio), true);
+			if (m_predictedDashActive) {
+				m_accurateVel = m_isPlatformer ? m_predictedDashY : 0.0;
+			} else {
+				m_accurateVel = physics::advanceYVelocity(
+				m_player, m_accurateVel, m_scaledDt * remainingFraction, true, m_upsideDownOverride,
+				m_modeOverride ? &*m_modeOverride : nullptr);
+			}
 			double& yVelAdjustment = m_playerFields->m_yVelAdjustment;
-			yVelAdjustment = physics::roundVelocity(m_accurateVel) - vanillaYVel;
+			yVelAdjustment = (m_predictedDashActive && m_isPlatformer) ?
+				m_accurateVel - vanillaYVel : physics::roundVelocity(m_accurateVel) - vanillaYVel;
 			m_playerFields->m_predictedYVel = vanillaYVel;
+			if (m_isPlatformer) {
+				double vanillaXVel =
+					physics::advancePlatformerXVelocity(m_player, m_player->m_platformerXVelocity, m_scaledDt);
+				double vanillaXDisp = vanillaXVel * m_physicsDt;
+				// Use the predicted post-input X velocity: a wall collision may have zeroed it
+				// even though the live tick-start value has not changed yet.
+				double remainingScaledDt = static_cast<float>(m_scaledDt * (1.0 - m_lastRatio));
+				if (m_predictedDashActive) {
+					m_accurateXVel = m_predictedDashX;
+					m_accurateXDisp += remainingFraction * m_predictedDashX * m_scaledDt;
+				} else {
+					m_accurateXVel =
+						physics::advancePlatformerXVelocity(m_player, m_platformerX, remainingScaledDt,
+							m_modeOverride ? &*m_modeOverride : nullptr);
+					m_accurateXDisp += remainingFraction * m_physicsDt * m_accurateXVel;
+				}
+				m_playerFields->m_xDispAdjustment = m_accurateXDisp - vanillaXDisp;
+
+				m_playerFields->m_xVelAdjustment = m_accurateXVel - vanillaXVel;
+				m_playerFields->m_predictedXVel = vanillaXVel;
+			}
 			if (m_slopePrediction && m_slopePrediction->slopeContact) {
 				const auto& slope = *m_slopePrediction;
 				m_playerFields->m_predSlopeValid = true;
@@ -677,13 +970,6 @@ static void processInputs(float dt, bool processEntireQueue) {
 			if (state.m_player) state.applyInputResult(ratio, rawRatio, inputSamplesPerTick);
 		}
 
-		// A rejected collision prediction cancels this tick's correction, so classify the
-		// event after applyInputResult as well. Presses and releases both reach this loop.
-		if (config::debugModeEnabled) {
-			auto& targetState = playerStates[input.m_isPlayer2 ? 1 : 0];
-			if (targetState.m_player) {
-			}
-		}
 	}
 
 	for (auto& state : playerStates) {

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.0-prerelease.6
+
+This is a public-testing prerelease. Please report anything that feels wrong, especially in Platformer.
+
+- added support for Platformer mode
+- greatly expanded collision prediction for classic and Platformer play, including slopes, moving platforms, moving blocks, F-blocks, hazards, jump rings and pads, portals, teleports, Spider orbs, and the left edge of the level
+- improved click timing in Cube, Robot, Ball, Ship, UFO, Wave, Swing, Spider, Platformer, and Sideways movement
+- fixed several cases where tiny ground-contact errors could snap the player back to the previous floor
+
 ## v1.0.0-prerelease.5
 
 - fixed moving-platform bugs affecting jump timing and ground state

@@ -7,7 +7,7 @@ namespace subtickinputs {
 
 	/// @brief whether to skip custom logic and use vanilla behavior
 	/// @return true if playLayer is null, mod is disabled, first frame after
-	/// pause/death/init, player died, platformer mode, or robtop's replay mode thing
+	/// pause/death/init, player died, or robtop's replay mode thing
 	bool useVanilla() {
 		// clang-format off
 		auto* playLayer = PlayLayer::get();
@@ -15,7 +15,6 @@ namespace subtickinputs {
 		|| !config::modEnabled
 		|| s_firstFrame
 		|| playLayer->m_playerDied
-		|| playLayer->m_isPlatformer
 		|| playLayer->m_useReplay;
 		// clang-format on
 	}

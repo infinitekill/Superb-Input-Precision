@@ -6,11 +6,11 @@
 		"mac": "2.2091",
 		"ios": "2.2091"
 	},
-	"id": "chizz.superb-input-precision",
+	"id": "infinitekill.superb-input-precision",
 	"name": "Superb Input Precision",
-	"version": "v1.0.0-prerelease.5",
-	"developer": "chizz",
-	"description": "Reworks input handling for subtick precision.",
+	"version": "v1.0.0-prerelease.6",
+	"developer": "InfiniteKill",
+	"description": "A modified fork of chizz's Superb Input Precision with expanded classic and Platformer collision prediction.",
 	"tags": [
 		"gameplay",
 		"enhancement",
@@ -18,11 +18,11 @@
 		"cheat"
 	],
 	"links": {
-		"source": "https://github.com/ch-zzzy/Superb-Input-Precision"
+		"source": "https://github.com/infinitekill/Superb-Input-Precision"
 	},
 	"issues": {
-		"info": "Report bugs on the mod's github issue page.",
-		"url": "https://github.com/ch-zzzy/Superb-Input-Precision/issues"
+		"info": "Report bugs on this fork's GitHub issue page.",
+		"url": "https://github.com/infinitekill/Superb-Input-Precision/issues"
 	},
 	"settings": {
 		"mod-enabled": {
@@ -77,6 +77,7 @@
 		}
 	},
 	"incompatibilities": {
+		"chizz.superb-input-precision": ">=v0.0.0",
 		"syzzi.click_between_frames": ">=v1.0.0",
 		"zmx.cbf-lite": ">=v1.0.0",
 		"alphalaneous.click_after_frames": ">=v1.0.0",
